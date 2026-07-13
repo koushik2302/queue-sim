@@ -308,7 +308,7 @@ function runQueueSim(config, seed = 42, collectTrace = false) {
                 const ticket = nextItem.ticket;
                 ticket.startService = env.now;
 
-                const serviceTime = rng.lognormal(ticket.tier.mu, ticket.tier.sigma);
+                const serviceTime = ticket.serviceTime !== undefined ? ticket.serviceTime : rng.lognormal(ticket.tier.mu, ticket.tier.sigma);
                 
                 let freeEng = null;
                 if (collectTrace) {
@@ -368,7 +368,8 @@ function runQueueSim(config, seed = 42, collectTrace = false) {
         });
         
         // Track queue size for live monitoring
-        if (env.now >= config.warmupHours && queueTracker.length < 500 && Math.random() < 0.1) {
+        const trackProb = config.customDataset ? 1.0 : 0.1;
+        if (env.now >= config.warmupHours && queueTracker.length < 1000 && Math.random() < trackProb) {
             queueTracker.push({
                 time: env.now,
                 qLen: engineers.waitQueue.length
@@ -446,7 +447,37 @@ function runQueueSim(config, seed = 42, collectTrace = false) {
     }
 
     // Start Simulation
-    arrivalLoop();
+    if (config.customDataset && config.customDataset.length > 0) {
+        config.customDataset.forEach(t => {
+            const ticket = {
+                tid: t.tid,
+                arrival: t.arrival,
+                serviceTime: t.serviceTime,
+                severity: t.severity
+            };
+            
+            env.schedule(ticket.arrival, () => {
+                const selectedTier = config.tiers.find(tier => tier.name === ticket.severity) || config.tiers[3];
+                ticket.tier = selectedTier;
+                ticket.sla = selectedTier.sla;
+                ticket.target = selectedTier.target;
+                ticket.priority = selectedTier.priority;
+
+                if (collectTrace) {
+                    trace.push({
+                        time: env.now,
+                        type: 'arrival',
+                        ticketId: ticket.tid,
+                        severity: ticket.severity,
+                        sla: ticket.sla
+                    });
+                }
+                handleArrival(ticket);
+            });
+        });
+    } else {
+        arrivalLoop();
+    }
     env.run(); // Run until event queue is fully depleted (drains queue completely)
 
     // Filter warmup period
@@ -466,7 +497,9 @@ function runReplications(config, nReps = 12) {
     
     let sampleQueueTracker = [];
 
-    for (let r = 0; r < nReps; r++) {
+    const repsToRun = config.customDataset ? 1 : nReps;
+
+    for (let r = 0; r < repsToRun; r++) {
         const { kept, queueTracker } = runQueueSim(config, 42 + r);
         if (r === 0) sampleQueueTracker = queueTracker;
 
@@ -475,14 +508,25 @@ function runReplications(config, nReps = 12) {
             allWaits.push(wait);
             
             const tier = tierData[t.severity];
-            tier.waits.push(wait);
-            tier.total++;
-            if (wait <= t.sla) tier.slaCount++;
+            if (tier) {
+                tier.waits.push(wait);
+                tier.total++;
+                if (wait <= t.sla) tier.slaCount++;
+            }
         });
     }
 
     const overallTotal = allWaits.length;
-    const overallSlaCount = allWaits.filter(w => w <= 1.0).length; // Baseline SLA threshold
+    if (overallTotal === 0) {
+        return {
+            overall: { sla: 1.0, meanWait: 0, p95Wait: 0, total: 0 },
+            tiers: config.tiers.reduce((acc, t) => {
+                acc[t.name] = { mean: 0, p95: 0, slaPct: 1.0, total: 0, target: t.target };
+                return acc;
+            }, {}),
+            queueTracker: sampleQueueTracker
+        };
+    }
     
     // Sort waits to compute percentiles
     allWaits.sort((a, b) => a - b);
@@ -502,6 +546,16 @@ function runReplications(config, nReps = 12) {
     let totalSlaMet = 0;
     config.tiers.forEach(t => {
         const td = tierData[t.name];
+        if (td.total === 0) {
+            summary.tiers[t.name] = {
+                mean: 0,
+                p95: 0,
+                slaPct: 1.0,
+                total: 0,
+                target: t.target
+            };
+            return;
+        }
         td.waits.sort((a, b) => a - b);
         const mean = td.waits.reduce((s, w) => s + w, 0) / td.total;
         const p95 = td.waits[Math.floor(td.total * 0.95)] || 0;
@@ -569,6 +623,307 @@ let vizSpeed = 5;
 let vizIsPaused = false;
 let vizTotalArrivals = 0;
 let vizTotalCompleted = 0;
+
+// Custom dataset state
+let parsedCustomDataset = null;
+let customDatasetHeaders = [];
+let customDatasetRows = [];
+
+// Helper to map severity
+function mapSeverityValue(val) {
+    if (!val) return "S3";
+    const s = val.toString().trim().toLowerCase();
+    if (s.includes("s1") || s.includes("critical") || s.includes("p0") || s.includes("p1") || s === "1") return "S1";
+    if (s.includes("s2") || s.includes("high") || s.includes("p2") || s === "2") return "S2";
+    if (s.includes("s3") || s.includes("medium") || s.includes("p3") || s === "3") return "S3";
+    if (s.includes("s4") || s.includes("low") || s.includes("p4") || s === "4") return "S4";
+    return "S3"; // fallback
+}
+
+// Robust CSV Line Parser
+function parseCSVLine(line) {
+    const result = [];
+    let startValueIdx = 0;
+    let insideQuote = false;
+    for (let i = 0; i < line.length; i++) {
+        if (line[i] === '"') {
+            insideQuote = !insideQuote;
+        } else if (line[i] === ',' && !insideQuote) {
+            let val = line.substring(startValueIdx, i).trim();
+            if (val.startsWith('"') && val.endsWith('"')) {
+                val = val.substring(1, val.length - 1).trim();
+            }
+            result.push(val);
+            startValueIdx = i + 1;
+        }
+    }
+    let lastVal = line.substring(startValueIdx).trim();
+    if (lastVal.startsWith('"') && lastVal.endsWith('"')) {
+        lastVal = lastVal.substring(1, lastVal.length - 1).trim();
+    }
+    result.push(lastVal);
+    return result;
+}
+
+// CSV Parser
+function parseCSV(text) {
+    const lines = text.split(/\r?\n/).filter(line => line.trim().length > 0);
+    if (lines.length === 0) return { headers: [], rows: [] };
+    const headers = parseCSVLine(lines[0]);
+    const rows = [];
+    for (let i = 1; i < lines.length; i++) {
+        const row = parseCSVLine(lines[i]);
+        if (row.length === headers.length) {
+            rows.push(row);
+        }
+    }
+    return { headers, rows };
+}
+
+// JSON Unifier
+function unifyJSONToCSVFormat(jsonObj) {
+    let dataArray = null;
+    if (Array.isArray(jsonObj)) {
+        dataArray = jsonObj;
+    } else if (jsonObj && typeof jsonObj === 'object') {
+        for (let key in jsonObj) {
+            if (Array.isArray(jsonObj[key])) {
+                dataArray = jsonObj[key];
+                break;
+            }
+        }
+    }
+    if (!dataArray || dataArray.length === 0) {
+        throw new Error("Could not find an array of tickets in the JSON file.");
+    }
+    const headers = Object.keys(dataArray[0]);
+    const rows = dataArray.map(obj => headers.map(h => obj[h] !== undefined ? obj[h] : ""));
+    return { headers, rows };
+}
+
+// Check custom dataset for sweeps
+function checkCustomDatasetForSweep() {
+    const chkUseCustom = document.getElementById("chkUseCustomDataset");
+    if (chkUseCustom && chkUseCustom.checked) {
+        alert("Sweep experiments are only available for synthetic simulations. Please disable the 'Use Custom Dataset' option in the sidebar first.");
+        return true;
+    }
+    return false;
+}
+
+// File Select Handler
+function handleFileSelect(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    
+    document.getElementById("fileUploadStatus").textContent = "Reading file...";
+    
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+        try {
+            const text = evt.target.result;
+            let parsedData;
+            
+            if (file.name.endsWith(".json")) {
+                const jsonObj = JSON.parse(text);
+                parsedData = unifyJSONToCSVFormat(jsonObj);
+            } else {
+                parsedData = parseCSV(text);
+            }
+            
+            if (!parsedData.headers || parsedData.headers.length === 0 || parsedData.rows.length === 0) {
+                throw new Error("No data rows found in the file.");
+            }
+            
+            customDatasetHeaders = parsedData.headers;
+            customDatasetRows = parsedData.rows;
+            
+            populateMappingDropdowns(customDatasetHeaders);
+            autoDetectColumns(customDatasetHeaders);
+            
+            document.getElementById("mappingSection").style.display = "flex";
+            document.getElementById("fileUploadStatus").innerHTML = `Loaded: <strong>${file.name}</strong> (${customDatasetRows.length} rows)`;
+            
+            processCustomDataset();
+        } catch (err) {
+            document.getElementById("fileUploadStatus").innerHTML = `<span style="color:var(--accent-s1);">Error: ${err.message}</span>`;
+            document.getElementById("mappingSection").style.display = "none";
+            parsedCustomDataset = null;
+        }
+    };
+    reader.readAsText(file);
+}
+
+function populateMappingDropdowns(headers) {
+    const selectArrival = document.getElementById("selectArrivalCol");
+    const selectService = document.getElementById("selectServiceCol");
+    const selectSeverity = document.getElementById("selectSeverityCol");
+    
+    selectArrival.innerHTML = "";
+    selectService.innerHTML = "";
+    selectSeverity.innerHTML = '<option value="__none__">None (Default to S3)</option>';
+    
+    headers.forEach(h => {
+        const optionHTML = `<option value="${h}">${h}</option>`;
+        selectArrival.innerHTML += optionHTML;
+        selectService.innerHTML += optionHTML;
+        selectSeverity.innerHTML += optionHTML;
+    });
+}
+
+function autoDetectColumns(headers) {
+    const selectArrival = document.getElementById("selectArrivalCol");
+    const selectService = document.getElementById("selectServiceCol");
+    const selectSeverity = document.getElementById("selectSeverityCol");
+    
+    const arrivalMatch = headers.find(h => {
+        const l = h.toLowerCase();
+        return l.includes("arrival") || l.includes("created") || l.includes("timestamp") || l.includes("start") || l.includes("time") || l.includes("date");
+    });
+    if (arrivalMatch) selectArrival.value = arrivalMatch;
+    
+    const serviceMatch = headers.find(h => {
+        const l = h.toLowerCase();
+        return l.includes("service") || l.includes("duration") || l.includes("resolve") || l.includes("handle") || l.includes("resolution") || (l.includes("time") && h !== arrivalMatch);
+    });
+    if (serviceMatch) selectService.value = serviceMatch;
+    
+    const severityMatch = headers.find(h => {
+        const l = h.toLowerCase();
+        return l.includes("severity") || l.includes("priority") || l.includes("tier");
+    });
+    if (severityMatch) selectSeverity.value = severityMatch;
+}
+
+function processCustomDataset() {
+    const arrivalCol = document.getElementById("selectArrivalCol").value;
+    const serviceCol = document.getElementById("selectServiceCol").value;
+    const severityCol = document.getElementById("selectSeverityCol").value;
+    const serviceUnit = document.getElementById("selectServiceUnit").value;
+    
+    const arrIdx = customDatasetHeaders.indexOf(arrivalCol);
+    const svcIdx = customDatasetHeaders.indexOf(serviceCol);
+    const sevIdx = severityCol === "__none__" ? -1 : customDatasetHeaders.indexOf(severityCol);
+    
+    const tickets = [];
+    let dateMode = false;
+    let dateParseErrors = 0;
+    let floatParseErrors = 0;
+    
+    let testDateCount = 0;
+    let testFloatCount = 0;
+    for (let i = 0; i < Math.min(10, customDatasetRows.length); i++) {
+        const val = customDatasetRows[i][arrIdx];
+        if (isNaN(val) && !isNaN(Date.parse(val))) {
+            testDateCount++;
+        } else if (!isNaN(parseFloat(val))) {
+            testFloatCount++;
+        }
+    }
+    dateMode = testDateCount > testFloatCount;
+    
+    for (let i = 0; i < customDatasetRows.length; i++) {
+        const row = customDatasetRows[i];
+        
+        let arrivalVal = null;
+        let arrivalDate = null;
+        if (dateMode) {
+            const timeMs = Date.parse(row[arrIdx]);
+            if (isNaN(timeMs)) {
+                dateParseErrors++;
+                continue;
+            }
+            arrivalDate = new Date(timeMs);
+        } else {
+            arrivalVal = parseFloat(row[arrIdx]);
+            if (isNaN(arrivalVal)) {
+                floatParseErrors++;
+                continue;
+            }
+        }
+        
+        const serviceVal = parseFloat(row[svcIdx]);
+        if (isNaN(serviceVal)) {
+            floatParseErrors++;
+            continue;
+        }
+        
+        let serviceTimeHours = serviceVal;
+        if (serviceUnit === "minutes") {
+            serviceTimeHours = serviceVal / 60.0;
+        } else if (serviceUnit === "seconds") {
+            serviceTimeHours = serviceVal / 3600.0;
+        }
+        
+        const severityVal = sevIdx === -1 ? "S3" : row[sevIdx];
+        const severity = mapSeverityValue(severityVal);
+        
+        tickets.push({
+            tid: i + 1,
+            arrivalVal,
+            arrivalDate,
+            serviceTime: serviceTimeHours,
+            severity
+        });
+    }
+    
+    if (tickets.length === 0) {
+        document.getElementById("mappingStatus").innerHTML = `<span style="color:var(--accent-s1);">Error: Could not parse any valid ticket rows.</span>`;
+        parsedCustomDataset = null;
+        return;
+    }
+    
+    if (dateMode) {
+        tickets.sort((a, b) => a.arrivalDate - b.arrivalDate);
+        const minTimeMs = tickets[0].arrivalDate.getTime();
+        tickets.forEach(t => {
+            t.arrival = (t.arrivalDate.getTime() - minTimeMs) / (1000 * 60 * 60);
+        });
+    } else {
+        tickets.sort((a, b) => a.arrivalVal - b.arrivalVal);
+        const minVal = tickets[0].arrivalVal;
+        tickets.forEach(t => {
+            t.arrival = t.arrivalVal - minVal;
+        });
+    }
+    
+    parsedCustomDataset = tickets;
+    
+    let statusText = `Successfully mapped <strong>${tickets.length}</strong> tickets.`;
+    if (dateParseErrors > 0 || floatParseErrors > 0) {
+        statusText += ` <span style="color:var(--accent-s2);">(${dateParseErrors + floatParseErrors} skipped due to parsing errors)</span>`;
+    }
+    document.getElementById("mappingStatus").innerHTML = statusText;
+}
+
+function toggleCustomDatasetUsage() {
+    const chkUseCustom = document.getElementById("chkUseCustomDataset");
+    const banner = document.getElementById("customDatasetBanner");
+    const bannerInfo = document.getElementById("customDatasetInfo");
+    const lamBaseInput = document.getElementById("lamBase");
+    
+    if (chkUseCustom.checked && !parsedCustomDataset) {
+        alert("Please upload and map a dataset first!");
+        chkUseCustom.checked = false;
+        return;
+    }
+    
+    if (chkUseCustom.checked && parsedCustomDataset) {
+        banner.style.display = "flex";
+        bannerInfo.textContent = `${parsedCustomDataset.length} tickets loaded`;
+        lamBaseInput.disabled = true;
+        lamBaseInput.style.opacity = "0.5";
+        
+        runLiveDashboardSim();
+    } else {
+        chkUseCustom.checked = false;
+        banner.style.display = "none";
+        lamBaseInput.disabled = false;
+        lamBaseInput.style.opacity = "1";
+        
+        runLiveDashboardSim();
+    }
+}
 
 document.addEventListener("DOMContentLoaded", () => {
     initUI();
@@ -679,11 +1034,61 @@ function initUI() {
         policyTitle.textContent = info.title;
         policyDesc.textContent = info.desc;
     });
+
+    // Custom Dataset Collapsible toggle
+    const btnToggleUpload = document.getElementById("btnToggleUpload");
+    const uploadEditor = document.getElementById("uploadEditor");
+    const uploadToggleIcon = document.getElementById("uploadToggleIcon");
+    if (btnToggleUpload && uploadEditor && uploadToggleIcon) {
+        btnToggleUpload.addEventListener("click", () => {
+            if (uploadEditor.style.display === "none") {
+                uploadEditor.style.display = "flex";
+                uploadToggleIcon.textContent = "▲";
+            } else {
+                uploadEditor.style.display = "none";
+                uploadToggleIcon.textContent = "▼";
+            }
+        });
+    }
+
+    // Browse file trigger
+    const btnBrowseFile = document.getElementById("btnBrowseFile");
+    const fileUploadInput = document.getElementById("fileUploadInput");
+    if (btnBrowseFile && fileUploadInput) {
+        btnBrowseFile.addEventListener("click", () => {
+            fileUploadInput.click();
+        });
+        fileUploadInput.addEventListener("change", handleFileSelect);
+    }
+
+    // Select selectors mapping change
+    const mappingSelects = ["selectArrivalCol", "selectServiceCol", "selectSeverityCol", "selectServiceUnit"];
+    mappingSelects.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("change", processCustomDataset);
+    });
+
+    // Toggle checkbox
+    const chkUseCustom = document.getElementById("chkUseCustomDataset");
+    if (chkUseCustom) {
+        chkUseCustom.addEventListener("change", toggleCustomDatasetUsage);
+    }
+
+    // Clear custom dataset from banner
+    const btnClearCustomBanner = document.getElementById("btnClearCustomBanner");
+    if (btnClearCustomBanner) {
+        btnClearCustomBanner.addEventListener("click", () => {
+            if (chkUseCustom) {
+                chkUseCustom.checked = false;
+                toggleCustomDatasetUsage();
+            }
+        });
+    }
 }
 
 // Fetch controls and return Config
 function getUIConfig() {
-    return {
+    const config = {
         lamBase: parseFloat(document.getElementById("lamBase").value),
         c: parseInt(document.getElementById("headcount").value),
         policy: document.getElementById("policy").value,
@@ -693,6 +1098,16 @@ function getUIConfig() {
         nonstationary: true,
         tiers: getTiersConfig()
     };
+    
+    const chkUseCustom = document.getElementById("chkUseCustomDataset");
+    if (chkUseCustom && chkUseCustom.checked && parsedCustomDataset && parsedCustomDataset.length > 0) {
+        config.customDataset = parsedCustomDataset;
+        const lastArrival = parsedCustomDataset[parsedCustomDataset.length - 1].arrival;
+        config.simHours = lastArrival + 24; // Let it run 24h past the last arrival to ensure drain
+        config.warmupHours = 0; // No warmup period for custom datasets
+    }
+    
+    return config;
 }
 
 // Update UI dashboard with live simulation outputs
@@ -773,8 +1188,11 @@ function exportToCSV() {
 // Visualizer Replay Mechanics
 function initVisualizer() {
     const config = getUIConfig();
-    const simHours = 120; // Replay first 120h
-    const runConfig = { ...config, simHours: simHours, warmupHours: 0 };
+    const runConfig = { ...config };
+    if (!config.customDataset) {
+        runConfig.simHours = 120; // Replay first 120h for synthetic
+    }
+    runConfig.warmupHours = 0;
     
     const { trace } = runQueueSim(runConfig, 42, true);
     
@@ -1186,6 +1604,7 @@ function showExperimentsChart() {
 }
 
 function runCliffSweep() {
+    if (checkCustomDatasetForSweep()) return;
     const config = getUIConfig();
     const loader = document.getElementById("loaderExperiments");
     loader.style.display = "flex";
@@ -1236,6 +1655,7 @@ function runCliffSweep() {
 }
 
 function runPolicySweep() {
+    if (checkCustomDatasetForSweep()) return;
     const config = getUIConfig();
     const loader = document.getElementById("loaderExperiments");
     loader.style.display = "flex";
@@ -1280,6 +1700,7 @@ function runPolicySweep() {
 }
 
 function runEscalationSweep() {
+    if (checkCustomDatasetForSweep()) return;
     const config = getUIConfig();
     const loader = document.getElementById("loaderExperiments");
     loader.style.display = "flex";
@@ -1335,6 +1756,7 @@ function runEscalationSweep() {
 }
 
 function runSensitivitySweep() {
+    if (checkCustomDatasetForSweep()) return;
     const loader = document.getElementById("loaderExperiments");
     loader.style.display = "flex";
 
