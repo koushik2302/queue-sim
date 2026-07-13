@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Support Queue Simulation & Analysis Dashboard</title>
+    <!-- Stylesheets -->
+    <link rel="stylesheet" href="index.css">
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar Controls -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">Q</div>
+                <div class="brand-name">QueueSim DES</div>
+            </div>
+
+            <div class="sidebar-title">Simulation Params</div>
+            
+            <div class="control-group">
+                <div class="control-item">
+                    <label class="control-label" for="lamBase">
+                        <span>Base Arrival Rate (&lambda;)</span>
+                        <span class="control-value"><span id="lamBaseVal">10</span>/hr</span>
+                    </label>
+                    <input type="range" id="lamBase" min="1.0" max="25.0" step="0.5" value="10">
+                </div>
+
+                <div class="control-item">
+                    <label class="control-label" for="headcount">
+                        <span>Engineer Headcount (c)</span>
+                        <span class="control-value"><span id="headcountVal">6</span></span>
+                    </label>
+                    <input type="range" id="headcount" min="1" max="20" step="1" value="6">
+                </div>
+
+                <div class="control-item">
+                    <label class="control-label" for="policy">Queueing Policy</label>
+                    <select id="policy">
+                        <option value="FIFO">First-In-First-Out (FIFO)</option>
+                        <option value="Priority" selected>Strict Severity Priority</option>
+                        <option value="EDF">Earliest-Deadline-First (EDF)</option>
+                        <option value="Hybrid">Anti-Starvation Hybrid</option>
+                    </select>
+                    <!-- Policy info card -->
+                    <div class="policy-info-card" id="policyInfoCard">
+                        <div class="policy-info-title">Strict Severity Priority</div>
+                        <div id="policyInfoDesc">Tickets are sorted by severity level (S1 > S2 > S3 > S4). Higher-priority tickets jump to the front of the queue, potentially starving lower severities under heavy load.</div>
+                    </div>
+                </div>
+
+                <div class="control-item">
+                    <label class="control-label" for="escalationCost">
+                        <span>Escalation Cost</span>
+                        <span class="control-value"><span id="escalationCostVal">0.00</span> hrs</span>
+                    </label>
+                    <input type="range" id="escalationCost" min="0.00" max="2.00" step="0.05" value="0.00">
+                </div>
+
+                <div class="control-item">
+                    <label class="control-label" for="simHours">
+                        <span>Simulation Duration</span>
+                        <span class="control-value"><span id="simHoursVal">2000</span> hrs</span>
+                    </label>
+                    <input type="range" id="simHours" min="500" max="5000" step="100" value="2000">
+                </div>
+
+                <div class="sidebar-title collapsible" id="btnToggleTiers" style="margin-top: 8px;">
+                    <span>Severity Tiers Editor</span>
+                    <span id="tiersToggleIcon">▼</span>
+                </div>
+                
+                <div class="collapsible-content" id="tiersEditor" style="display: none;">
+                    <div class="tiers-sum-warning" id="tiersWarning">Warning: Shares sum to <span id="tiersSumVal">100</span>%. Normalizing automatically.</div>
+                    
+                    <!-- S1 -->
+                    <div class="tier-editor-card">
+                        <div class="tier-editor-title s1">S1 (Critical)</div>
+                        <div class="tier-editor-inputs">
+                            <div class="tier-editor-input-item">
+                                <span>SLA (h)</span>
+                                <input type="number" id="tSla_S1" min="0.05" max="24" step="0.05" value="0.25">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Share (%)</span>
+                                <input type="number" id="tShare_S1" min="1" max="100" step="1" value="5">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Svc Mean</span>
+                                <input type="number" id="tSvc_S1" min="0.1" max="12" step="0.1" value="0.75">
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- S2 -->
+                    <div class="tier-editor-card">
+                        <div class="tier-editor-title s2">S2 (High)</div>
+                        <div class="tier-editor-inputs">
+                            <div class="tier-editor-input-item">
+                                <span>SLA (h)</span>
+                                <input type="number" id="tSla_S2" min="0.05" max="24" step="0.05" value="1.0">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Share (%)</span>
+                                <input type="number" id="tShare_S2" min="1" max="100" step="1" value="15">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Svc Mean</span>
+                                <input type="number" id="tSvc_S2" min="0.1" max="12" step="0.1" value="0.50">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- S3 -->
+                    <div class="tier-editor-card">
+                        <div class="tier-editor-title s3">S3 (Medium)</div>
+                        <div class="tier-editor-inputs">
+                            <div class="tier-editor-input-item">
+                                <span>SLA (h)</span>
+                                <input type="number" id="tSla_S3" min="0.05" max="24" step="0.05" value="4.0">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Share (%)</span>
+                                <input type="number" id="tShare_S3" min="1" max="100" step="1" value="40">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Svc Mean</span>
+                                <input type="number" id="tSvc_S3" min="0.1" max="12" step="0.1" value="0.50">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- S4 -->
+                    <div class="tier-editor-card">
+                        <div class="tier-editor-title s4">S4 (Low)</div>
+                        <div class="tier-editor-inputs">
+                            <div class="tier-editor-input-item">
+                                <span>SLA (h)</span>
+                                <input type="number" id="tSla_S4" min="0.05" max="24" step="0.05" value="8.0">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Share (%)</span>
+                                <input type="number" id="tShare_S4" min="1" max="100" step="1" value="40">
+                            </div>
+                            <div class="tier-editor-input-item">
+                                <span>Svc Mean</span>
+                                <input type="number" id="tSvc_S4" min="0.1" max="12" step="0.1" value="0.40">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <button class="btn-primary" id="btnRunSim">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                    Run Live Simulation
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Dashboard View -->
+        <main class="main-content">
+            <!-- Top Header & Navigation -->
+            <header class="header">
+                <div class="header-title">
+                    <h1>Support Queue Simulator</h1>
+                    <p>Discrete-Event Simulation of Enterprise L1/L2 Support Ticket Queues</p>
+                </div>
+
+                <nav class="tab-nav">
+                    <button class="tab-btn active" data-tab="tab-dashboard">Dashboard</button>
+                    <button class="tab-btn" data-tab="tab-visualizer">Live Visualizer</button>
+                    <button class="tab-btn" data-tab="tab-comparison">Policy Comparison</button>
+                    <button class="tab-btn" data-tab="tab-experiments">Sweep Experiments</button>
+                    <button class="tab-btn" data-tab="tab-validation">Erlang-C Validation</button>
+                </nav>
+            </header>
+
+            <!-- TAB 1: Live Simulation Dashboard -->
+            <div id="tab-dashboard" class="tab-content active">
+                <div class="metrics-grid">
+                    <div class="card s1">
+                        <div class="card-title">S1 (Critical) SLA</div>
+                        <div class="card-value" id="statS1Sla">--%</div>
+                        <div class="card-subtitle">Mean Wait: <span id="statS1Wait">--</span></div>
+                    </div>
+                    <div class="card s2">
+                        <div class="card-title">S2 (High) SLA</div>
+                        <div class="card-value" id="statS2Sla">--%</div>
+                        <div class="card-subtitle">Mean Wait: <span id="statS2Wait">--</span></div>
+                    </div>
+                    <div class="card s3">
+                        <div class="card-title">S3 (Medium) SLA</div>
+                        <div class="card-value" id="statS3Sla">--%</div>
+                        <div class="card-subtitle">Mean Wait: <span id="statS3Wait">--</span></div>
+                    </div>
+                    <div class="card s4">
+                        <div class="card-title">S4 (Low) SLA</div>
+                        <div class="card-value" id="statS4Sla">--%</div>
+                        <div class="card-subtitle">Mean Wait: <span id="statS4Wait">--</span></div>
+                    </div>
+                    <div class="card" style="border-left: 4px solid var(--accent-primary);">
+                        <div class="card-title">Overall SLA</div>
+                        <div class="card-value" id="statSla">--%</div>
+                        <div class="card-subtitle">Mean Queue Wait: <span id="statWait">--</span></div>
+                    </div>
+                </div>
+
+                <!-- Simulation Visualizers -->
+                <div class="dashboard-section">
+                    <div class="chart-card" style="position: relative;">
+                        <div class="loading-overlay" id="loaderDashboard">
+                            <div class="spinner"></div>
+                            <div class="loading-text">Running Discrete Event Simulation...</div>
+                        </div>
+                        <div class="chart-header">
+                            <div class="chart-title">Live Queue Length over Time</div>
+                            <div class="live-pulse"></div>
+                        </div>
+                        <div class="chart-container">
+                            <canvas id="chartQueue"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="chart-card">
+                        <div class="chart-header">
+                            <div class="chart-title">Wait Distribution by Severity</div>
+                        </div>
+                        <div class="chart-container">
+                            <canvas id="chartWaitDist"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Numerical results table -->
+                <div class="table-card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                        <div class="chart-title" style="margin-bottom: 0;">Simulation Results breakdown by Severity Tier</div>
+                        <div class="export-btn-container">
+                            <button class="btn-secondary" id="btnExportCSV" style="margin: 0; width: auto; display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 12px;">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                                Export CSV
+                            </button>
+                        </div>
+                    </div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Severity Tier</th>
+                                <th>Total Tickets</th>
+                                <th>Mean Wait (hrs)</th>
+                                <th>p95 Wait (hrs)</th>
+                                <th>SLA Attainment (%)</th>
+                                <th>Target SLA (%)</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dashboardTableBody">
+                            <!-- Populated dynamically -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- TAB 2: Live Visualizer -->
+            <div id="tab-visualizer" class="tab-content">
+                <div class="visualizer-controls">
+                    <button class="btn-primary" id="btnStartViz" style="margin: 0;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                        Start Visualizer
+                    </button>
+                    <button class="btn-secondary" id="btnPauseViz" style="margin: 0; width: auto; display: none;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+                        Pause
+                    </button>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="control-label" style="margin: 0; white-space: nowrap;">Playback Speed:</span>
+                        <select id="vizSpeed" style="width: 80px; padding: 6px;">
+                            <option value="1">1x</option>
+                            <option value="5" selected>5x</option>
+                            <option value="10">10x</option>
+                            <option value="25">25x</option>
+                            <option value="50">50x</option>
+                        </select>
+                    </div>
+                    <div style="flex-grow: 1;"></div>
+                    <div class="control-label" style="margin: 0; font-size: 13px;">
+                        Simulation Time: <span id="vizSimTime" class="control-value">0.00h</span>
+                    </div>
+                </div>
+
+                <div class="viz-timeline-stats">
+                    <div class="viz-stat-item">
+                        <div class="viz-stat-lbl">Tickets Arrived</div>
+                        <div class="viz-stat-val" id="vizStatArrivals">0</div>
+                    </div>
+                    <div class="viz-stat-item">
+                        <div class="viz-stat-lbl">Tickets Completed</div>
+                        <div class="viz-stat-val" id="vizStatCompleted">0</div>
+                    </div>
+                    <div class="viz-stat-item">
+                        <div class="viz-stat-lbl">Average Queue Wait</div>
+                        <div class="viz-stat-val" id="vizStatWait">0.00h</div>
+                    </div>
+                </div>
+
+                <div class="visualizer-display">
+                    <!-- Queue list visualizer -->
+                    <div class="card queue-viz-card">
+                        <div class="chart-title">Customer Ticket Queue (<span id="vizQueueCount">0</span> waiting)</div>
+                        <div class="queue-scroll-container" id="vizQueueContainer">
+                            <div style="color: var(--text-muted); font-size: 13px; text-align: center; width: 100%; padding-top: 40px;">
+                                Click "Start Visualizer" to see the active support queue.
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Engineers list visualizer -->
+                    <div class="card engineers-viz-card">
+                        <div class="chart-title">Engineer Slots (<span id="vizEngCount">0</span> total)</div>
+                        <div class="engineers-grid-container" id="vizEngineersContainer">
+                            <!-- Dynamically generated engineer slots -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 3: Policy Comparison -->
+            <div id="tab-comparison" class="tab-content">
+                <div class="comparison-control-bar">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="control-label" style="margin: 0; white-space: nowrap;">Policy A:</span>
+                        <select id="compPolicyA" style="width: 180px; padding: 6px;">
+                            <option value="FIFO">First-In-First-Out (FIFO)</option>
+                            <option value="Priority" selected>Strict Severity Priority</option>
+                            <option value="EDF">Earliest-Deadline-First (EDF)</option>
+                            <option value="Hybrid">Anti-Starvation Hybrid</option>
+                        </select>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="control-label" style="margin: 0; white-space: nowrap;">Policy B:</span>
+                        <select id="compPolicyB" style="width: 180px; padding: 6px;">
+                            <option value="FIFO">First-In-First-Out (FIFO)</option>
+                            <option value="Priority">Strict Severity Priority</option>
+                            <option value="EDF" selected>Earliest-Deadline-First (EDF)</option>
+                            <option value="Hybrid">Anti-Starvation Hybrid</option>
+                        </select>
+                    </div>
+                    <button class="btn-primary" id="btnComparePolicies" style="margin: 0;">Compare Policies</button>
+                    <div style="flex-grow: 1;"></div>
+                    <div class="loading-overlay" id="loaderComparison" style="border-radius: var(--radius-md);">
+                        <div class="spinner"></div>
+                        <div class="loading-text">Simulating Both Configurations...</div>
+                    </div>
+                </div>
+
+                <div class="comparison-layout" id="compLayoutCharts" style="display: none;">
+                    <div class="chart-card" style="height: 380px;">
+                        <div class="chart-header">
+                            <div class="chart-title">Queue Length Timeline Comparison</div>
+                        </div>
+                        <div class="chart-container">
+                            <canvas id="chartCompTimeline"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="chart-card" style="height: 380px;">
+                        <div class="chart-header">
+                            <div class="chart-title">SLA Attainment by Severity Tier (%)</div>
+                        </div>
+                        <div class="chart-container">
+                            <canvas id="chartCompSla"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="table-card" id="compLayoutTable" style="display: none;">
+                    <div class="chart-title">Metrics Side-by-Side Comparison</div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Severity Tier / Metric</th>
+                                <th id="compHeaderA">Policy A</th>
+                                <th id="compHeaderB">Policy B</th>
+                                <th>Operational Trade-off</th>
+                            </tr>
+                        </thead>
+                        <tbody id="compTableBody">
+                            <!-- Populated dynamically -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- TAB 4: Sweep Experiments -->
+            <div id="tab-experiments" class="tab-content">
+                <div class="sweeps-grid">
+                    <div class="sweep-control-card">
+                        <div class="chart-title">1. Utilisation Cliff Sweep</div>
+                        <p class="sweep-desc">Sweeps utilization (&rho;) from 50% to 95% by varying the arrival rate, showing where wait times explode nonlinearly.</p>
+                        <button class="btn-secondary" id="btnRunCliff">Run Cliff Sweep</button>
+                    </div>
+
+                    <div class="sweep-control-card">
+                        <div class="chart-title">2. Policy Trade-offs</div>
+                        <p class="sweep-desc">Compares SLA performance of FIFO, Strict Priority, EDF, and Anti-starvation Hybrid queueing policies under high load.</p>
+                        <button class="btn-secondary" id="btnRunPolicy">Run Policy Compare</button>
+                    </div>
+
+                    <div class="sweep-control-card">
+                        <div class="chart-title">3. Escalation Feedback</div>
+                        <p class="sweep-desc">Sweeps load to analyze the impact of breached SLAs spawning highest-priority conference/management tasks (0h vs 0.25h vs 0.50h).</p>
+                        <button class="btn-secondary" id="btnRunEscalation">Run Escalation Loop</button>
+                    </div>
+
+                    <div class="sweep-control-card">
+                        <div class="chart-title">4. Parameter Sensitivity</div>
+                        <p class="sweep-desc">Performs a one-at-a-time variation of key model inputs (+/- 30%) to plot a Tornado chart showing their overall SLA swings.</p>
+                        <button class="btn-secondary" id="btnRunSensitivity">Run Sensitivity Sweep</button>
+                    </div>
+                </div>
+
+                <!-- Sweep Chart Visualizer -->
+                <div class="chart-card" id="experimentsChartCard" style="display: none; position: relative; min-height: 450px;">
+                    <div class="loading-overlay" id="loaderExperiments">
+                        <div class="spinner"></div>
+                        <div class="loading-text">Sweeping Parameters & Running Replications...</div>
+                    </div>
+                    <div class="chart-header">
+                        <div class="chart-title">Sweep Results</div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="chartExperiments"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 5: Erlang-C Validation Gate -->
+            <div id="tab-validation" class="tab-content">
+                <div class="card" style="display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 24px; gap: 24px; flex-wrap: wrap;">
+                    <div style="flex-grow: 1; max-width: 600px;">
+                        <div class="chart-title" style="font-size: 16px; margin-bottom: 8px;">Run Validation Gate (Erlang-C vs JS Sim Engine)</div>
+                        <p style="color: var(--text-muted); font-size: 13px; line-height: 1.4;">
+                            Executes 24 verification checks across 6 load/server configurations (light, moderate, busy, heavy, small capacity, and large capacity) checking 4 metrics (Wq, P(wait), Lq, and SLA) comparing JS discrete-event simulator against closed-form Erlang-C equations.
+                        </p>
+                    </div>
+                    <button class="btn-primary" id="btnRunValidation" style="margin-top: 0; min-width: 180px;">Run Validation Suite</button>
+                </div>
+
+                <div class="table-card" style="position: relative; min-height: 300px;">
+                    <div class="loading-overlay" id="loaderValidation">
+                        <div class="spinner"></div>
+                        <div class="loading-text">Validating Simulation Engine against Erlang-C Ground Truth...</div>
+                    </div>
+                    <div class="chart-title">Engine Validation Results</div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Scenario</th>
+                                <th>Metric</th>
+                                <th>Erlang-C (Analytic)</th>
+                                <th>JS Simulation (Mean)</th>
+                                <th>Abs Error</th>
+                                <th>Containment Gate</th>
+                            </tr>
+                        </thead>
+                        <tbody id="validationTableBody">
+                            <tr>
+                                <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
+                                    Click "Run Validation Suite" to execute engine gate.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Script linking -->
+    <script src="index.js"></script>
+</body>
+</html>
