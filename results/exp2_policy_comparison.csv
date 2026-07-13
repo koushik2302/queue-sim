@@ -1,0 +1,33 @@
+rho_level,rho,policy,tier,sla_pct,sla_ci_lo,sla_ci_hi,mean_wait_hr,p95_wait_hr
+moderate (rho~0.75),0.75,FIFO,S1,87.37,86.23,88.5,0.1013,0.6124
+moderate (rho~0.75),0.75,FIFO,S2,97.76,97.19,98.33,0.1037,0.6388
+moderate (rho~0.75),0.75,FIFO,S3,100.0,100.0,100.0,0.1053,0.6462
+moderate (rho~0.75),0.75,FIFO,S4,100.0,100.0,100.0,0.1042,0.6358
+moderate (rho~0.75),0.75,Strict Priority,S1,99.63,99.48,99.78,0.0167,0.0998
+moderate (rho~0.75),0.75,Strict Priority,S2,100.0,99.99,100.0,0.0207,0.1222
+moderate (rho~0.75),0.75,Strict Priority,S3,100.0,100.0,100.0,0.0445,0.2606
+moderate (rho~0.75),0.75,Strict Priority,S4,100.0,100.0,100.0,0.2269,1.5227
+moderate (rho~0.75),0.75,Earliest Deadline,S1,99.5,99.36,99.63,0.0171,0.1007
+moderate (rho~0.75),0.75,Earliest Deadline,S2,100.0,100.0,100.0,0.021,0.1226
+moderate (rho~0.75),0.75,Earliest Deadline,S3,100.0,100.0,100.0,0.0513,0.298
+moderate (rho~0.75),0.75,Earliest Deadline,S4,100.0,100.0,100.0,0.2442,1.6424
+moderate (rho~0.75),0.75,Hybrid (anti-starve),S1,99.63,99.48,99.78,0.0167,0.0998
+moderate (rho~0.75),0.75,Hybrid (anti-starve),S2,100.0,99.99,100.0,0.0207,0.1222
+moderate (rho~0.75),0.75,Hybrid (anti-starve),S3,100.0,100.0,100.0,0.0445,0.2606
+moderate (rho~0.75),0.75,Hybrid (anti-starve),S4,100.0,100.0,100.0,0.2269,1.5227
+high (rho~0.90),0.9,FIFO,S1,67.55,66.06,69.03,0.364,1.9219
+high (rho~0.90),0.9,FIFO,S2,87.12,86.36,87.89,0.3673,1.9808
+high (rho~0.90),0.9,FIFO,S3,99.75,99.57,99.94,0.3595,1.9057
+high (rho~0.90),0.9,FIFO,S4,100.0,100.0,100.0,0.36,1.9108
+high (rho~0.90),0.9,Strict Priority,S1,99.42,99.29,99.55,0.028,0.1291
+high (rho~0.90),0.9,Strict Priority,S2,99.99,99.98,100.01,0.0366,0.1707
+high (rho~0.90),0.9,Strict Priority,S3,100.0,100.0,100.0,0.1001,0.5067
+high (rho~0.90),0.9,Strict Priority,S4,99.4,99.18,99.61,0.8412,4.6275
+high (rho~0.90),0.9,Earliest Deadline,S1,99.21,99.06,99.35,0.0293,0.134
+high (rho~0.90),0.9,Earliest Deadline,S2,99.95,99.89,100.0,0.0377,0.1712
+high (rho~0.90),0.9,Earliest Deadline,S3,99.89,99.79,100.0,0.1483,0.7438
+high (rho~0.90),0.9,Earliest Deadline,S4,99.88,99.75,100.0,0.816,4.4747
+high (rho~0.90),0.9,Hybrid (anti-starve),S1,99.42,99.29,99.55,0.028,0.1291
+high (rho~0.90),0.9,Hybrid (anti-starve),S2,99.99,99.98,100.01,0.0366,0.1707
+high (rho~0.90),0.9,Hybrid (anti-starve),S3,100.0,100.0,100.0,0.1001,0.5067
+high (rho~0.90),0.9,Hybrid (anti-starve),S4,99.4,99.18,99.61,0.8412,4.6275
